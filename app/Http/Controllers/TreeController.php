@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\JoinRequest;
 use App\Models\Person;
 use App\Models\SpouseLink;
 use App\Models\Tree;
 use App\Models\TreeMember;
+use App\Services\Bot;
 use App\Services\TreeState;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +25,7 @@ class TreeController extends Controller
     {
         $user = $request->attributes->get('tgUser');
         if (TreeMember::where('user_id', $user->id)->exists()) {
-            return response()->json(['message' => 'Siz allaqachon bitta daraxtdasiz'], 422);
+            return response()->json(['message' => 'Siz allaqachon bitta daraxtdasiz'], 409);
         }
 
         $data = $request->validate([
@@ -41,16 +43,22 @@ class TreeController extends Controller
                 'tree_id' => $tree->id,
                 'name' => $data['name'],
                 'gender' => $data['g'],
-                'birth_year' => $data['by'] ?? null,
+                'birth_year' => $data['by'] ?? ($user->hasProfile() ? $user->birth_year : null),
+                'birth_place' => $user->hasProfile() ? $user->birth_place : null,
                 'alive' => true,
                 'created_by' => $user->id,
             ]);
             $tree->update(['root_person_id' => $person->id]);
 
+            // O'z daraxtini yaratgan odamning kutilayotgan so'rovlari bekor bo'ladi
+            JoinRequest::where('user_id', $user->id)->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
             return TreeMember::create([
                 'tree_id' => $tree->id,
                 'user_id' => $user->id,
-                'person_id' => $person->id, // asoschi o'z kartasini avtomatik egallaydi
+                'person_id' => $person->id, // asoschining kartasi — "siz"
+                'role' => 'owner',
             ]);
         });
 
@@ -58,7 +66,7 @@ class TreeController extends Controller
     }
 
     /** GET /api/invites/{code} — qo'shilishdan oldingi ko'rinish.
-     *  ?person=p12 bo'lsa (shaxsiy havola) — karta ma'lumotini ham qo'shadi. */
+     *  v2: ?person= parametri endi e'tiborga olinmaydi (kartani ega belgilaydi). */
     public function invitePreview(Request $request, string $code)
     {
         $tree = Tree::where('invite_code', strtoupper($code))->first();
@@ -66,36 +74,22 @@ class TreeController extends Controller
             return response()->json(['message' => 'Taklif havolasi topilmadi yoki eskirgan'], 404);
         }
 
-        $out = [
-            'owner_name' => $tree->owner?->first_name ?? 'Oila',
+        return response()->json([
+            'owner_name' => $tree->owner?->displayName() ?? 'Oila',
             'persons_count' => Person::where('tree_id', $tree->id)->count(),
             'members_count' => TreeMember::where('tree_id', $tree->id)->count(),
-        ];
-
-        if ($pid = $request->query('person')) {
-            $person = Person::where('tree_id', $tree->id)->find((int) ltrim($pid, 'p'));
-            if ($person) {
-                $out['person'] = [
-                    'id' => 'p'.$person->id,
-                    'name' => $person->name,
-                    'g' => $person->gender,
-                    'by' => $person->birth_year,
-                    'claimed' => TreeMember::where('tree_id', $tree->id)
-                        ->where('person_id', $person->id)->exists(),
-                ];
-            }
-        }
-
-        return response()->json($out);
+        ]);
     }
 
-    /** POST /api/tree/join — taklif kodi orqali qo'shilish. */
+    /** POST /api/tree/join — taklif kodi orqali qo'shilish.
+     *  v2: qo'shilgan odam har doim VIEWER bo'ladi; person_id e'tiborga olinmaydi —
+     *  kim kimligini keyin daraxt egasi belgilaydi. */
     public function join(Request $request)
     {
         $user = $request->attributes->get('tgUser');
         $data = $request->validate([
             'code' => 'required|string|max:16',
-            'person_id' => 'nullable|string|max:16', // shaxsiy havola: darhol egallanadigan karta
+            'person_id' => 'nullable|string|max:16', // eski klientlar yuborishi mumkin — e'tiborsiz
         ]);
 
         $tree = Tree::where('invite_code', strtoupper($data['code']))->first();
@@ -109,33 +103,100 @@ class TreeController extends Controller
                 return response()->json(TreeState::build($existing));
             }
 
-            return response()->json(['message' => 'Siz allaqachon boshqa daraxtdasiz'], 422);
+            return response()->json(['message' => 'Siz allaqachon boshqa daraxtdasiz'], 409);
         }
 
-        $member = TreeMember::create([
-            'tree_id' => $tree->id,
-            'user_id' => $user->id,
+        $member = DB::transaction(function () use ($tree, $user) {
+            JoinRequest::where('user_id', $user->id)->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
+            return TreeMember::create([
+                'tree_id' => $tree->id,
+                'user_id' => $user->id,
+                'role' => 'viewer',
+            ]);
+        });
+
+        // Egaga xabar: yangi a'zoni daraxtda belgilashi kerak
+        if ($tree->owner_id !== $user->id) {
+            Bot::toUser($tree->owner,
+                $user->displayName()." shajarangizga havola orqali qo'shildi. Uni daraxtda belgilang.",
+                Bot::openButton());
+        }
+
+        return response()->json(TreeState::build($member), 201);
+    }
+
+    /** PATCH /api/tree/members/{id} — rol berish, kartaga bog'lash (faqat ega).
+     *  Kelmagan maydon o'zgarmaydi. */
+    public function updateMember(Request $request, string $id)
+    {
+        $user = $request->attributes->get('tgUser');
+        $member = TreeMember::where('user_id', $user->id)->first();
+        if (! $member) {
+            return response()->json(['message' => 'Siz daraxtda emassiz'], 422);
+        }
+        $tree = Tree::findOrFail($member->tree_id);
+        if ($tree->owner_id !== $user->id) {
+            return response()->json(['message' => "Faqat daraxt egasi a'zolarni boshqara oladi"], 403);
+        }
+        $target = TreeMember::where('tree_id', $tree->id)->where('id', (int) $id)->first();
+        if (! $target) {
+            return response()->json(['message' => "A'zo topilmadi"], 404);
+        }
+
+        $data = $request->validate([
+            'role' => 'nullable|string|max:10',
+            'person_id' => 'nullable|string|max:16',
+            'clear_person' => 'nullable|boolean',
         ]);
 
-        $notice = null;
-        if (! empty($data['person_id'])) {
-            $pid = (int) ltrim($data['person_id'], 'p');
-            $person = Person::where('tree_id', $tree->id)->find($pid);
-            $taken = $person && TreeMember::where('tree_id', $tree->id)
-                ->where('person_id', $pid)->exists();
-            if ($person && ! $taken) {
-                $member->update(['person_id' => $pid]);
-            } else {
-                $notice = "Havola mo'ljallangan karta band ekan — daraxtdan o'zingizni topib belgilang";
+        $targetIsOwner = $target->user_id === $tree->owner_id;
+        $notify = [];
+
+        if (array_key_exists('role', $data) && $data['role'] !== null) {
+            if (! in_array($data['role'], ['editor', 'viewer'], true)) {
+                return response()->json(['message' => "Bunday rol berib bo'lmaydi"], 422);
+            }
+            if ($targetIsOwner) {
+                return response()->json(['message' => "Eganing rolini o'zgartirib bo'lmaydi"], 422);
+            }
+            if ($target->role !== $data['role']) {
+                $target->role = $data['role'];
+                $notify[] = $data['role'] === 'editor'
+                    ? 'Endi siz shajarani tahrirlay olasiz.'
+                    : "Endi siz shajarani faqat ko'ra olasiz.";
             }
         }
 
-        $resp = TreeState::build($member);
-        if ($notice) {
-            $resp['notice'] = $notice;
+        if (! empty($data['clear_person'])) {
+            $target->person_id = null;
+        } elseif (! empty($data['person_id'])) {
+            $pid = (int) ltrim($data['person_id'], 'p');
+            $person = Person::where('tree_id', $tree->id)->find($pid);
+            if (! $person) {
+                return response()->json(['message' => 'Karta topilmadi'], 404);
+            }
+            $takenByOther = TreeMember::where('tree_id', $tree->id)
+                ->where('person_id', $pid)->where('id', '!=', $target->id)->exists();
+            if ($takenByOther) {
+                return response()->json(['message' => "Bu karta boshqa a'zoga biriktirilgan"], 409);
+            }
+            if ($target->person_id !== $pid) {
+                $target->person_id = $pid;
+                $notify[] = 'Shajarada sizning kartangiz belgilandi: '.$person->name.'.';
+            }
         }
 
-        return response()->json($resp, 201);
+        $target->save();
+
+        if (! $targetIsOwner && $notify && ($tUser = $target->user)) {
+            foreach ($notify as $text) {
+                Bot::toUser($tUser, $text, Bot::openButton());
+            }
+        }
+
+        return response()->json(TreeState::build($member));
     }
 
     /** DELETE /api/tree/members/{id} — a'zoni daraxtdan chiqarish (faqat ega).

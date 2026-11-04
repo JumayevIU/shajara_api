@@ -26,9 +26,21 @@ Route::get('/auth/token', [\App\Http\Controllers\AuthController::class, 'token']
     ->middleware('throttle:60,1');
 
 Route::middleware([TelegramAuth::class])->group(function () {
+    // Profil va moslik (API v2)
+    Route::get('/me', [\App\Http\Controllers\MeController::class, 'show']);
+    Route::put('/me', [\App\Http\Controllers\MeController::class, 'update']);
+    Route::get('/me/matches', [\App\Http\Controllers\MeController::class, 'matches']);
+
+    // Qo'shilish so'rovlari (API v2)
+    Route::post('/join-requests', [\App\Http\Controllers\JoinRequestController::class, 'store']);
+    Route::delete('/join-requests/{id}', [\App\Http\Controllers\JoinRequestController::class, 'destroy']);
+    Route::post('/join-requests/{id}/approve', [\App\Http\Controllers\JoinRequestController::class, 'approve']);
+    Route::post('/join-requests/{id}/reject', [\App\Http\Controllers\JoinRequestController::class, 'reject']);
+
     Route::get('/state', [TreeController::class, 'state']);
     Route::post('/tree', [TreeController::class, 'store']);
     Route::post('/tree/join', [TreeController::class, 'join']);
+    Route::patch('/tree/members/{id}', [TreeController::class, 'updateMember']);
     Route::delete('/tree/members/{id}', [TreeController::class, 'removeMember']);
     Route::post('/tree/leave', [TreeController::class, 'leave']);
     Route::post('/tree/rotate-code', [TreeController::class, 'rotateCode']);

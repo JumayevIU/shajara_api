@@ -8,7 +8,6 @@ use App\Models\Tree;
 use App\Models\TreeMember;
 use App\Models\User;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 
 /** Admin panel API — barcha endpointlar AdminAuth (X-Admin-Key) ortida. */
 class AdminController extends Controller
@@ -69,11 +68,15 @@ class AdminController extends Controller
         return response()->json(['trees' => $out]);
     }
 
-    /** GET /api/admin/trees/{id}/state — daraxtning to'liq holati (ko'rish uchun). */
+    /** GET /api/admin/trees/{id}/state — daraxtning to'liq holati (ko'rish uchun).
+     *  Eganing a'zoligidan quriladi — a'zolar va so'rovlar ham ko'rinadi. */
     public function treeState(string $id)
     {
         $tree = Tree::find((int) $id);
-        $member = $tree ? TreeMember::where('tree_id', $tree->id)->first() : null;
+        $member = $tree
+            ? (TreeMember::where('tree_id', $tree->id)->where('user_id', $tree->owner_id)->first()
+                ?? TreeMember::where('tree_id', $tree->id)->first())
+            : null;
         if (! $member) {
             return response()->json(['message' => 'Daraxt topilmadi'], 404);
         }
@@ -120,15 +123,6 @@ class AdminController extends Controller
 
     private function sendTo($chatId, string $text): bool
     {
-        try {
-            $r = Http::asJson()->post(
-                'https://api.telegram.org/bot'.config('services.telegram.bot_token').'/sendMessage',
-                ['chat_id' => $chatId, 'text' => $text]
-            );
-
-            return $r->ok() && $r->json('ok') === true;
-        } catch (\Throwable) {
-            return false;
-        }
+        return \App\Services\Bot::send($chatId, $text);
     }
 }

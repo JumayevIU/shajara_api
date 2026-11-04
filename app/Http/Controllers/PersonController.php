@@ -15,9 +15,9 @@ class PersonController extends Controller
     /** POST /api/persons — bazadagi odamga nisbatan yangi qarindosh qo'shish. */
     public function store(Request $request)
     {
-        [$user, $member] = $this->requireMember($request);
-        if (! $member) {
-            return response()->json(['message' => 'Avval daraxt yarating yoki daraxtga qo\'shiling'], 422);
+        [$user, $member, $err] = $this->requireEditor($request);
+        if ($err) {
+            return $err;
         }
 
         $data = $request->validate([
@@ -105,7 +105,10 @@ class PersonController extends Controller
     /** PATCH /api/persons/{id} — tahrirlash. */
     public function update(Request $request, string $id)
     {
-        [, $member] = $this->requireMember($request);
+        [, $member, $err] = $this->requireEditor($request);
+        if ($err) {
+            return $err;
+        }
         $person = $member ? $this->findPerson($member->tree_id, $id) : null;
         if (! $person) {
             return response()->json(['message' => 'Karta topilmadi'], 404);
@@ -137,7 +140,10 @@ class PersonController extends Controller
      *  o'rtoq sifatida bog'lash (yangi karta yaratmasdan, duplikatga qarshi). */
     public function link(Request $request, string $id)
     {
-        [, $member] = $this->requireMember($request);
+        [, $member, $err] = $this->requireEditor($request);
+        if ($err) {
+            return $err;
+        }
         $person = $member ? $this->findPerson($member->tree_id, $id) : null;
         if (! $person) {
             return response()->json(['message' => 'Karta topilmadi'], 404);
@@ -180,7 +186,10 @@ class PersonController extends Controller
     /** DELETE /api/persons/{id} — himoyalar bilan o'chirish. */
     public function destroy(Request $request, string $id)
     {
-        [, $member] = $this->requireMember($request);
+        [, $member, $err] = $this->requireEditor($request);
+        if ($err) {
+            return $err;
+        }
         $person = $member ? $this->findPerson($member->tree_id, $id) : null;
         if (! $person) {
             return response()->json(['message' => 'Karta topilmadi'], 404);
@@ -198,32 +207,22 @@ class PersonController extends Controller
         return response()->json(TreeState::build($member));
     }
 
-    /** POST /api/persons/{id}/claim — "Bu — men". */
+    /** POST /api/persons/{id}/claim — BEKOR QILINGAN (v2).
+     *  A'zoni daraxtdagi kartaga faqat ega bog'laydi: PATCH /api/tree/members/{id}. */
     public function claim(Request $request, string $id)
     {
-        [, $member] = $this->requireMember($request);
-        $person = $member ? $this->findPerson($member->tree_id, $id) : null;
-        if (! $person) {
-            return response()->json(['message' => 'Karta topilmadi'], 404);
-        }
-
-        $takenBy = TreeMember::where('tree_id', $member->tree_id)
-            ->where('person_id', $person->id)
-            ->where('id', '!=', $member->id)
-            ->exists();
-        if ($takenBy) {
-            return response()->json(['message' => 'Bu kartani boshqa foydalanuvchi egallagan'], 422);
-        }
-
-        $member->update(['person_id' => $person->id]);
-
-        return response()->json(TreeState::build($member));
+        return response()->json([
+            'message' => "Bu amal bekor qilingan — kim kimligini daraxt egasi belgilaydi",
+        ], 403);
     }
 
     /** POST /api/persons/{id}/photos — odamga rasm qo'shish (ko'pi bilan 10 ta). */
     public function addPhoto(Request $request, string $id)
     {
-        [$user, $member] = $this->requireMember($request);
+        [$user, $member, $err] = $this->requireEditor($request);
+        if ($err) {
+            return $err;
+        }
         $person = $member ? $this->findPerson($member->tree_id, $id) : null;
         if (! $person) {
             return response()->json(['message' => 'Karta topilmadi'], 404);
@@ -252,7 +251,10 @@ class PersonController extends Controller
     /** DELETE /api/photos/{id} — rasmni o'chirish (o'z daraxtidagina). */
     public function deletePhoto(Request $request, string $id)
     {
-        [, $member] = $this->requireMember($request);
+        [, $member, $err] = $this->requireEditor($request);
+        if ($err) {
+            return $err;
+        }
         $photo = $member
             ? \App\Models\PersonPhoto::where('tree_id', $member->tree_id)->find((int) $id)
             : null;
@@ -274,6 +276,21 @@ class PersonController extends Controller
         $member = TreeMember::where('user_id', $user->id)->first();
 
         return [$user, $member];
+    }
+
+    /** Yozuvchi endpointlar uchun: a'zo bo'lishi VA tahrirlash huquqi bo'lishi shart.
+     *  Server tomonda tekshiriladi — klient tugmani yashirgani yetarli emas. */
+    private function requireEditor(Request $request): array
+    {
+        [$user, $member] = $this->requireMember($request);
+        if (! $member) {
+            return [$user, null, response()->json(['message' => "Avval daraxt yarating yoki daraxtga qo'shiling"], 422)];
+        }
+        if (! $member->canEdit()) {
+            return [$user, $member, response()->json(['message' => "Sizda tahrirlash huquqi yo'q"], 403)];
+        }
+
+        return [$user, $member, null];
     }
 
     private function findPerson(int $treeId, string $id): ?Person

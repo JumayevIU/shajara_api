@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\JoinRequest;
 use App\Models\Person;
 use App\Models\SpouseLink;
 use App\Models\Tree;
@@ -65,35 +66,54 @@ class TreeState
             ? 'p'.$tree->root_person_id
             : (count($map) ? array_key_first($map) : null);
 
+        $isOwner = $tree->owner_id === $member->user_id;
+        $role = $isOwner ? 'owner' : ($member->role === 'editor' ? 'editor' : 'viewer');
+
         $inviteUrl = null;
-        if ($bot = config('services.telegram.bot_username')) {
+        if ($isOwner && ($bot = config('services.telegram.bot_username'))) {
             $inviteUrl = 'https://t.me/'.$bot.'/'.config('services.telegram.app_short_name', 'shajara')
                 .'?startapp='.$tree->invite_code;
         }
 
-        $isOwner = $tree->owner_id === $member->user_id;
         $out = [
             'in_tree' => true,
+            'role' => $role,
+            'is_owner' => $isOwner, // eski klientlar uchun qoladi
             'state' => [
                 'persons' => $map ?: new \stdClass,
                 'root_id' => $rootId,
                 'my_person_id' => $member->person_id ? 'p'.$member->person_id : null,
             ],
+            // Taklif havolasi faqat egaga ko'rinadi
             'invite_url' => $inviteUrl,
-            'invite_code' => $tree->invite_code,
-            'is_owner' => $isOwner,
+            'invite_code' => $isOwner ? $tree->invite_code : null,
         ];
 
-        // Egaga a'zolar ro'yxati — chiqarib yuborish uchun
+        // A'zolar ro'yxati va qo'shilish so'rovlari — faqat egaga
         if ($isOwner) {
             $all = TreeMember::where('tree_id', $tree->id)->get();
             $users = User::whereIn('id', $all->pluck('user_id'))->get()->keyBy('id');
             $out['members'] = $all->map(fn ($m) => [
                 'id' => $m->id,
-                'name' => $users[$m->user_id]->first_name ?? '—',
+                'name' => isset($users[$m->user_id]) ? $users[$m->user_id]->displayName() : '—',
                 'person_id' => $m->person_id ? 'p'.$m->person_id : null,
                 'self' => $m->user_id === $member->user_id,
+                'role' => $tree->owner_id === $m->user_id ? 'owner'
+                    : ($m->role === 'editor' ? 'editor' : 'viewer'),
             ])->values();
+
+            $pending = JoinRequest::with('user')
+                ->where('tree_id', $tree->id)->where('status', 'pending')
+                ->orderBy('id')->get();
+            $out['join_requests'] = $pending->map(fn ($jr) => [
+                'id' => $jr->id,
+                'name' => $jr->user?->displayName() ?? '—',
+                'profile' => $jr->user?->profileArray(),
+                'person_id' => $jr->person_id ? 'p'.$jr->person_id : null,
+            ])->values();
+        } else {
+            $out['members'] = [];
+            $out['join_requests'] = [];
         }
 
         return $out;

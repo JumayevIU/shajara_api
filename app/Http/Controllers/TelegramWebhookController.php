@@ -18,6 +18,11 @@ class TelegramWebhookController extends Controller
             return response()->json(['ok' => false], 403);
         }
 
+        // Inline tugmalar (qo'shilish so'rovini qabul/rad etish)
+        if ($cb = $request->input('callback_query')) {
+            return $this->handleCallback($cb);
+        }
+
         $msg = $request->input('message');
         $chatId = $msg['chat']['id'] ?? null;
         if (! $chatId || ($msg['chat']['type'] ?? '') !== 'private') {
@@ -45,6 +50,47 @@ class TelegramWebhookController extends Controller
                 ],
             ]
         );
+
+        return response()->json(['ok' => true]);
+    }
+
+    /** Botdagi [Qabul qilish]/[Rad etish] tugmalari — API approve/reject bilan bir xil mantiq. */
+    private function handleCallback(array $cb)
+    {
+        $data = (string) ($cb['data'] ?? '');
+        $fromId = $cb['from']['id'] ?? null;
+        $answer = "So'rov topilmadi yoki eskirgan";
+
+        if ($fromId && preg_match('/^jr_(ok|no):(\d+)$/', $data, $m)) {
+            $jr = \App\Models\JoinRequest::find((int) $m[2]);
+            $tree = $jr ? \App\Models\Tree::with('owner')->find($jr->tree_id) : null;
+            $owner = $tree?->owner;
+
+            if ($jr && $owner && (int) $owner->tg_id === (int) $fromId) {
+                if ($m[1] === 'ok') {
+                    [$ok, $err] = \App\Services\JoinRequests::approve($jr, $jr->person_id, 'viewer', $owner);
+                    $answer = $ok ? 'Qabul qilindi ✅' : $err;
+                } else {
+                    [$ok, $err] = \App\Services\JoinRequests::reject($jr, $owner);
+                    $answer = $ok ? 'Rad etildi' : $err;
+                }
+            }
+        }
+
+        if (! empty($cb['id'])) {
+            \App\Services\Bot::call('answerCallbackQuery', [
+                'callback_query_id' => $cb['id'],
+                'text' => $answer,
+            ]);
+        }
+        // Qayta bosilmasligi uchun tugmalarni olib tashlaymiz
+        if (! empty($cb['message']['chat']['id']) && ! empty($cb['message']['message_id'])) {
+            \App\Services\Bot::call('editMessageReplyMarkup', [
+                'chat_id' => $cb['message']['chat']['id'],
+                'message_id' => $cb['message']['message_id'],
+                'reply_markup' => ['inline_keyboard' => []],
+            ]);
+        }
 
         return response()->json(['ok' => true]);
     }
