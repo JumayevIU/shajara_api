@@ -81,7 +81,8 @@ class JoinRequestController extends Controller
         ]);
         $personId = ! empty($data['person_id']) ? (int) ltrim($data['person_id'], 'p') : null;
 
-        [$ok, $msg, $code] = JoinRequests::approve($jr, $personId, $data['role'] ?? 'viewer', $owner);
+        // v2.1: rol kelmasa servis o'zi hal qiladi — karta bilan editor, kartasiz viewer
+        [$ok, $msg, $code] = JoinRequests::approve($jr, $personId, $data['role'] ?? null, $owner);
         if (! $ok) {
             return response()->json(['message' => $msg], $code);
         }

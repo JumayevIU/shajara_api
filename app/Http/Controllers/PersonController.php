@@ -123,15 +123,29 @@ class PersonController extends Controller
             'bio' => 'nullable|string|max:3000',
         ]);
 
+        // v2.1: tug'ilgan joy va kasb — umumiy maydonlar (bio kabi).
+        // Kelmasa o'zgarmaydi; "" kelsa tozalanadi (null saqlanadi).
+        $extra = [];
+        foreach (['birth_place' => "Tug'ilgan joy", 'occupation' => 'Kasb'] as $f => $label) {
+            if (! $request->exists($f)) {
+                continue;
+            }
+            $v = trim((string) $request->input($f, ''));
+            if (mb_strlen($v) > 120) {
+                return response()->json(['message' => $label." juda uzun — ko'pi bilan 120 belgi", 'field' => $f], 422);
+            }
+            $extra[$f] = $v === '' ? null : $v;
+        }
+
         $alive = array_key_exists('alive', $data) ? (bool) $data['alive'] : true;
-        $person->update([
+        $person->update(array_merge([
             'name' => $data['name'],
             'gender' => $data['g'],
             'birth_year' => $data['by'] ?? null,
             'death_year' => $alive ? null : ($data['dy'] ?? null),
             'alive' => $alive,
             'bio' => isset($data['bio']) && trim((string) $data['bio']) !== '' ? trim($data['bio']) : null,
-        ]);
+        ], $extra));
 
         return response()->json(TreeState::build($member));
     }

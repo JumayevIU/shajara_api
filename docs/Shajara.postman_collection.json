@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "Shajara API v2",
+    "name": "Shajara API v2.1",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Shajara — oila daraxti ilovasi API'si (mobil ilova uchun), v2: rollar, profil, moslik va qo'shilish so'rovlari.\n\nAUTH OQIMI:\n1) POST /api/auth/request -> {code, deep_link}\n2) Foydalanuvchiga deep_link ochiriladi (Telegram bot, Start bosadi)\n3) GET /api/auth/token?code=... ni 2-3 soniyada bir so'rab turing: {status:'pending'} -> {status:'ok', token}\n4) Token FAQAT BIR MARTA beriladi — saqlab oling. Keyin barcha so'rovlar: Authorization: Bearer <token>\n\nROLLAR: owner | editor | viewer. Havola bilan kirgan odam viewer bo'ladi; kim kimligini (my_person_id) faqat ega belgilaydi (PATCH /api/tree/members/{id}). Viewer yozuvchi endpointlarda 403 oladi. claim BEKOR qilingan (403).\n\nMUHIM: har bir yozuv (POST/PATCH/DELETE) javobida TO'LIQ holat qaytadi — mobil ilova shu holatni renderlab qo'ysa kifoya, lokal diff kerak emas.\n\nID formati: odamlar 'p12' ko'rinishida (string)."
+    "description": "Shajara — oila daraxti ilovasi API'si (mobil ilova uchun), v2: rollar, profil, moslik va qo'shilish so'rovlari.\n\nAUTH OQIMI:\n1) POST /api/auth/request -> {code, deep_link}\n2) Foydalanuvchiga deep_link ochiriladi (Telegram bot, Start bosadi)\n3) GET /api/auth/token?code=... ni 2-3 soniyada bir so'rab turing: {status:'pending'} -> {status:'ok', token}\n4) Token FAQAT BIR MARTA beriladi — saqlab oling. Keyin barcha so'rovlar: Authorization: Bearer <token>\n\nROLLAR: owner | editor | viewer. Havola bilan kirgan odam viewer bo'ladi; kim kimligini (my_person_id) faqat ega belgilaydi (PATCH /api/tree/members/{id}). Viewer yozuvchi endpointlarda 403 oladi. claim BEKOR qilingan (403).\n\nv2.1 — HUQUQ KARTAGA BOG'LIQ: kartaga birinchi bog'lash (role yuborilmasa) a'zoni EDITOR qiladi; clear_person — VIEWER qiladi; kartani ko'chirish rolni o'zgartirmaydi; kartasiz a'zoga editor berish — 422. approve ham shunday: karta bilan editor, kartasiz viewer. persons'da birth_place va occupation endi serverda (umumiy).\n\nMUHIM: har bir yozuv (POST/PATCH/DELETE) javobida TO'LIQ holat qaytadi — mobil ilova shu holatni renderlab qo'ysa kifoya, lokal diff kerak emas.\n\nID formati: odamlar 'p12' ko'rinishida (string)."
   },
   "auth": {
     "type": "bearer",
@@ -265,10 +265,10 @@
                 "approve"
               ]
             },
-            "description": "Javob: to'liq state. Karta band: 409. So'rovchi boshqa daraxtda: 409 (cancelled).",
+            "description": "role kelmasa: karta bilan EDITOR, kartasiz VIEWER (v2.1). Javob: to'liq state. Karta band: 409. So'rovchi boshqa daraxtda: 409 (cancelled).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"person_id\": \"p5\",\n  \"role\": \"viewer\"\n}"
+              "raw": "{\n  \"person_id\": \"p5\"\n}"
             }
           }
         },
@@ -443,10 +443,10 @@
                 "2"
               ]
             },
-            "description": "role: editor | viewer. 'owner' berish: 422.",
+            "description": "role: editor | viewer. 'owner' berish: 422. Kartasiz a'zoga editor berish: 422 'Avval daraxtda kimligini belgilang' (v2.1).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"role\": \"editor\"\n}"
+              "raw": "{\n  \"role\": \"viewer\"\n}"
             }
           }
         },
@@ -476,7 +476,7 @@
                 "2"
               ]
             },
-            "description": "Shu a'zo daraxtda kim. Band karta: 409. {\"clear_person\": true} — olib tashlash.",
+            "description": "Shu a'zo daraxtda kim. v2.1: birinchi bog'lash a'zoni avtomatik EDITOR qiladi; {\"clear_person\": true} — olib tashlash, a'zo avtomatik VIEWER bo'ladi; ko'chirish rolni o'zgartirmaydi. Band karta: 409.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"person_id\": \"p5\"\n}"
@@ -650,10 +650,10 @@
                 "p1"
               ]
             },
-            "description": "bio ixtiyoriy (3000 belgigacha), bo'sh yuborilsa tozalanadi.",
+            "description": "bio (3000), birth_place/occupation (120, v2.1) — umumiy maydonlar: kelmasa o'zgarmaydi, bo'sh yuborilsa tozalanadi. Uzun bo'lsa 422 {message, field}.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Baxtiyor\",\n  \"g\": \"m\",\n  \"by\": 1965,\n  \"alive\": false,\n  \"dy\": 2020,\n  \"bio\": \"Matematika o'qituvchisi edi.\"\n}"
+              "raw": "{\n  \"name\": \"Baxtiyor\",\n  \"g\": \"m\",\n  \"by\": 1965,\n  \"alive\": false,\n  \"dy\": 2020,\n  \"bio\": \"Matematika o'qituvchisi edi.\",\n  \"birth_place\": \"Buxoro, G'ijduvon\",\n  \"occupation\": \"O'qituvchi\"\n}"
             }
           }
         },

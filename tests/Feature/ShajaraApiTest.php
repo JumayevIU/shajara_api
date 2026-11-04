@@ -159,13 +159,18 @@ class ShajaraApiTest extends TestCase
         ], $b)->assertStatus(403);
         $this->postJson('/api/persons/'.$sardorId.'/claim', [], $b)->assertStatus(403);
 
-        // Ega Sardorni daraxtdagi kartasiga bog'laydi va editor qiladi
+        // v2.1: kartasiz a'zoni editor qilib bo'lmaydi
         $r = $this->getJson('/api/state', $a)->assertOk();
         $bm = collect($r->json('members'))->firstWhere('self', false);
         $this->assertSame('viewer', $bm['role']);
+        $this->patchJson('/api/tree/members/'.$bm['id'], ['role' => 'editor'], $a)
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Avval daraxtda kimligini belgilang');
+
+        // Ega Sardorni kartasiga bog'laydi — avtomatik editor bo'ladi (v2.1)
         $r = $this->patchJson('/api/tree/members/'.$bm['id'], ['person_id' => $sardorId], $a)->assertOk();
         $this->assertTrue($r->json('state.persons.'.$sardorId.'.claimed'));
-        $this->patchJson('/api/tree/members/'.$bm['id'], ['role' => 'editor'], $a)->assertOk();
+        $this->assertSame('editor', collect($r->json('members'))->firstWhere('id', $bm['id'])['role']);
 
         // Endi Sardor "siz" belgisini ko'radi va tahrirlay oladi
         $r = $this->getJson('/api/state', $b)->assertOk();
@@ -183,9 +188,17 @@ class ShajaraApiTest extends TestCase
         // Viewer/editor a'zolarni boshqara olmaydi
         $this->patchJson('/api/tree/members/'.$am['id'], ['role' => 'viewer'], $b)->assertStatus(403);
 
-        // clear_person — bog'lash olib tashlanadi
+        // clear_person — bog'lash olib tashlanadi, rol viewer'ga qaytadi (v2.1)
         $r = $this->patchJson('/api/tree/members/'.$bm['id'], ['clear_person' => true], $a)->assertOk();
         $this->assertFalse($r->json('state.persons.'.$sardorId.'.claimed'));
+        $this->assertSame('viewer', collect($r->json('members'))->firstWhere('id', $bm['id'])['role']);
+
+        // Kartani qaytadan bog'lash — yana editor; boshqa kartaga ko'chirish rolni o'zgartirmaydi
+        $r = $this->patchJson('/api/tree/members/'.$bm['id'], ['person_id' => $sardorId, 'role' => 'viewer'], $a)->assertOk();
+        $this->assertSame('viewer', collect($r->json('members'))->firstWhere('id', $bm['id'])['role']);
+        $nilufarId = collect($r->json('state.persons'))->firstWhere('name', 'Nilufar')['id'];
+        $r = $this->patchJson('/api/tree/members/'.$bm['id'], ['person_id' => $nilufarId], $a)->assertOk();
+        $this->assertSame('viewer', collect($r->json('members'))->firstWhere('id', $bm['id'])['role']);
 
         // Noto'g'ri kod
         $this->postJson('/api/tree/join', ['code' => 'YOQKOD22'], $this->dev(3, 'Test'))->assertStatus(404);
@@ -638,15 +651,15 @@ class ShajaraApiTest extends TestCase
         $this->postJson('/api/join-requests/'.$jrId.'/approve', [], $this->dev(5, 'Begona'))
             ->assertStatus(403);
         $r = $this->postJson('/api/join-requests/'.$jrId.'/approve', [
-            'person_id' => $akmalId, 'role' => 'viewer',
+            'person_id' => $akmalId,
         ], $a)->assertOk();
         $this->assertSame([], $r->json('join_requests'));
         $this->assertTrue($r->json('state.persons.'.$akmalId.'.claimed'));
 
-        // B endi daraxtda: viewer, kartasi belgilangan
+        // B endi daraxtda: karta bilan qabul qilingani uchun EDITOR (v2.1)
         $r = $this->getJson('/api/state', $b)->assertOk();
         $this->assertTrue($r->json('in_tree'));
-        $this->assertSame('viewer', $r->json('role'));
+        $this->assertSame('editor', $r->json('role'));
         $this->assertSame($akmalId, $r->json('state.my_person_id'));
 
         // So'rovi yopilgan
@@ -725,6 +738,41 @@ class ShajaraApiTest extends TestCase
         $r = $this->getJson('/api/state', $b)->assertOk();
         $this->assertTrue($r->json('in_tree'));
         $this->assertSame($akmalId, $r->json('state.my_person_id'));
+        $this->assertSame('editor', $r->json('role')); // mos karta bilan qabul — editor (v2.1)
+    }
+
+    public function test_person_birth_place_and_occupation(): void
+    {
+        $a = $this->dev(1, 'Ilhom');
+        $r = $this->postJson('/api/tree', ['name' => 'Ilhom', 'g' => 'm'], $a)->assertCreated();
+        $myId = $r->json('state.my_person_id');
+
+        // Maydonlar saqlanadi va state'da qaytadi
+        $r = $this->patchJson('/api/persons/'.$myId, [
+            'name' => 'Ilhom', 'g' => 'm', 'alive' => true,
+            'birth_place' => "  Buxoro, G'ijduvon  ", 'occupation' => "O'qituvchi",
+        ], $a)->assertOk();
+        $this->assertSame("Buxoro, G'ijduvon", $r->json('state.persons.'.$myId.'.birth_place'));
+        $this->assertSame("O'qituvchi", $r->json('state.persons.'.$myId.'.occupation'));
+
+        // Kelmagan maydon o'zgarmaydi (eski klientlar yubormaydi)
+        $r = $this->patchJson('/api/persons/'.$myId, [
+            'name' => 'Ilhom', 'g' => 'm', 'alive' => true,
+        ], $a)->assertOk();
+        $this->assertSame("Buxoro, G'ijduvon", $r->json('state.persons.'.$myId.'.birth_place'));
+        $this->assertSame("O'qituvchi", $r->json('state.persons.'.$myId.'.occupation'));
+
+        // "" kelsa tozalanadi
+        $r = $this->patchJson('/api/persons/'.$myId, [
+            'name' => 'Ilhom', 'g' => 'm', 'alive' => true, 'occupation' => '',
+        ], $a)->assertOk();
+        $this->assertSame("Buxoro, G'ijduvon", $r->json('state.persons.'.$myId.'.birth_place'));
+        $this->assertNull($r->json('state.persons.'.$myId.'.occupation'));
+
+        // Juda uzun — 422 {message, field}
+        $this->patchJson('/api/persons/'.$myId, [
+            'name' => 'Ilhom', 'g' => 'm', 'alive' => true, 'birth_place' => str_repeat('a', 121),
+        ], $a)->assertStatus(422)->assertJsonPath('field', 'birth_place');
     }
 
     public function test_matcher_normalization_unit(): void

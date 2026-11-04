@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
  */
 class JoinRequests
 {
-    public static function approve(JoinRequest $jr, ?int $personId, string $role, User $decider): array
+    public static function approve(JoinRequest $jr, ?int $personId, ?string $role, User $decider): array
     {
         if ($jr->status !== 'pending') {
             return [false, "So'rov allaqachon ko'rib chiqilgan", 409];
@@ -29,6 +29,7 @@ class JoinRequests
             return [false, "So'rovchi allaqachon boshqa shajaraga qo'shilgan", 409];
         }
 
+        $person = null;
         if ($personId) {
             $person = Person::where('tree_id', $jr->tree_id)->find($personId);
             if (! $person) {
@@ -37,6 +38,12 @@ class JoinRequests
             if (TreeMember::where('tree_id', $jr->tree_id)->where('person_id', $personId)->exists()) {
                 return [false, "Bu karta boshqa a'zoga biriktirilgan", 409];
             }
+        }
+
+        // v2.1: rol kelmasa — karta bilan editor, kartasiz viewer
+        $role = $role ?? ($personId ? 'editor' : 'viewer');
+        if ($role === 'editor' && ! $personId) {
+            return [false, 'Avval daraxtda kimligini belgilang', 422];
         }
 
         DB::transaction(function () use ($jr, $personId, $role, $decider) {
@@ -52,9 +59,14 @@ class JoinRequests
                 ->update(['status' => 'cancelled']);
         });
 
-        Bot::toUser($jr->user,
-            $decider->displayName().' sizni shajaraga qo\'shdi.',
-            Bot::openButton());
+        $text = $decider->displayName()." sizni shajaraga qo'shdi.";
+        if ($person) {
+            $text .= ' Siz «'.$person->name.'» sifatida belgilandingiz.';
+            if ($role === 'editor') {
+                $text .= " Endi o'zingiz va qarindoshlaringiz haqidagi ma'lumotlarni to'ldirishingiz, yangi qarindoshlar qo'shishingiz mumkin.";
+            }
+        }
+        Bot::toUser($jr->user, $text, Bot::openButton());
 
         return [true, null, 200];
     }

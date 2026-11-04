@@ -128,7 +128,10 @@ class TreeController extends Controller
     }
 
     /** PATCH /api/tree/members/{id} — rol berish, kartaga bog'lash (faqat ega).
-     *  Kelmagan maydon o'zgarmaydi. */
+     *  Kelmagan maydon o'zgarmaydi.
+     *  v2.1: huquq kartaga bog'liq — birinchi marta kartaga bog'langan a'zo
+     *  editor bo'ladi, kartasi olingan a'zo viewer bo'ladi; kartasiz a'zoni
+     *  editor qilib bo'lmaydi. */
     public function updateMember(Request $request, string $id)
     {
         $user = $request->attributes->get('tgUser');
@@ -152,25 +155,27 @@ class TreeController extends Controller
         ]);
 
         $targetIsOwner = $target->user_id === $tree->owner_id;
-        $notify = [];
 
-        if (array_key_exists('role', $data) && $data['role'] !== null) {
-            if (! in_array($data['role'], ['editor', 'viewer'], true)) {
+        $role = array_key_exists('role', $data) ? $data['role'] : null;
+        if ($role !== null) {
+            if (! in_array($role, ['editor', 'viewer'], true)) {
                 return response()->json(['message' => "Bunday rol berib bo'lmaydi"], 422);
             }
             if ($targetIsOwner) {
                 return response()->json(['message' => "Eganing rolini o'zgartirib bo'lmaydi"], 422);
             }
-            if ($target->role !== $data['role']) {
-                $target->role = $data['role'];
-                $notify[] = $data['role'] === 'editor'
-                    ? 'Endi siz shajarani tahrirlay olasiz.'
-                    : "Endi siz shajarani faqat ko'ra olasiz.";
-            }
         }
 
+        $hadCard = (bool) $target->person_id;
+        $cardLinked = false;
+        $cardCleared = false;
+        $personName = null;
+
         if (! empty($data['clear_person'])) {
-            $target->person_id = null;
+            if ($target->person_id) {
+                $target->person_id = null;
+                $cardCleared = true;
+            }
         } elseif (! empty($data['person_id'])) {
             $pid = (int) ltrim($data['person_id'], 'p');
             $person = Person::where('tree_id', $tree->id)->find($pid);
@@ -182,17 +187,50 @@ class TreeController extends Controller
             if ($takenByOther) {
                 return response()->json(['message' => "Bu karta boshqa a'zoga biriktirilgan"], 409);
             }
-            if ($target->person_id !== $pid) {
+            if ((int) $target->person_id !== $pid) {
                 $target->person_id = $pid;
-                $notify[] = 'Shajarada sizning kartangiz belgilandi: '.$person->name.'.';
+                $cardLinked = true;
+                $personName = $person->name;
             }
+        }
+
+        // Rol kelmagan bo'lsa ham qoida ishlaydi (mini app, eski klientlar):
+        // birinchi karta -> editor, karta olindi -> viewer, ko'chirish -> o'zgarmaydi.
+        if ($role === null && ! $targetIsOwner) {
+            if ($cardCleared) {
+                $role = 'viewer';
+            } elseif ($cardLinked && ! $hadCard) {
+                $role = 'editor';
+            }
+        }
+        if ($role === 'editor' && ! $target->person_id) {
+            return response()->json(['message' => 'Avval daraxtda kimligini belgilang'], 422);
+        }
+
+        $roleChanged = false;
+        if ($role !== null && ! $targetIsOwner && $target->role !== $role) {
+            $target->role = $role;
+            $roleChanged = true;
         }
 
         $target->save();
 
-        if (! $targetIsOwner && $notify && ($tUser = $target->user)) {
-            foreach ($notify as $text) {
+        // Karta hodisasining xabari rol xabarini ham qoplaydi
+        if (! $targetIsOwner && ($tUser = $target->user)) {
+            if ($cardLinked) {
+                $text = 'Siz shajarada «'.$personName.'» sifatida belgilandingiz.';
+                if ($target->canEdit()) {
+                    $text .= " Endi o'zingiz va qarindoshlaringiz haqidagi ma'lumotlarni to'ldirishingiz, yangi qarindoshlar qo'shishingiz mumkin.";
+                }
                 Bot::toUser($tUser, $text, Bot::openButton());
+            } elseif ($cardCleared) {
+                Bot::toUser($tUser,
+                    "Shajaradagi kartangiz olib tashlandi. Hozircha shajarani faqat ko'ra olasiz.",
+                    Bot::openButton());
+            } elseif ($roleChanged) {
+                Bot::toUser($tUser, $role === 'editor'
+                    ? 'Endi siz shajarani tahrirlay olasiz.'
+                    : "Endi siz shajarani faqat ko'ra olasiz.", Bot::openButton());
             }
         }
 

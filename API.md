@@ -1,4 +1,4 @@
-# Shajara API v2 — mobil ilova uchun hujjat
+# Shajara API v2.1 — mobil ilova uchun hujjat
 
 Base URL: `https://xn--ajara-idb.uz` (brauzerda şajara.uz ko'rinishida)
 
@@ -15,6 +15,17 @@ Postman collection: [docs/Shajara.postman_collection.json](docs/Shajara.postman_
 - `invite_url`/`invite_code`/`members` endi **faqat egaga** (boshqalarga null / bo'sh).
 - Shaxsiy havolalar (`KOD_p3`) va `?person=` endi e'tiborga olinmaydi.
 - `POST /api/tree` va `POST /api/tree/join` "allaqachon daraxtda" holatida endi **409** (oldin 422).
+
+**v2.1 — nima o'zgardi (backend-api-v2.1 hujjatiga ko'ra to'liq joriy qilindi):**
+
+- **Huquq kartaga bog'liq**: a'zo kartaga birinchi marta bog'lansa (`person_id`) va `role`
+  kelmasa — avtomatik **editor**; karta olib tashlansa (`clear_person`) — avtomatik **viewer**;
+  kartasi bor a'zoni boshqa kartaga ko'chirish rolni o'zgartirmaydi.
+- Kartasiz a'zoni `editor` qilib bo'lmaydi: `422 {"message":"Avval daraxtda kimligini belgilang"}`.
+- `approve` (API ham, botdagi [Qabul qilish] ham): `role` kelmasa — karta bilan **editor**,
+  kartasiz **viewer**.
+- `persons` da yangi umumiy maydonlar: `birth_place`, `occupation` (state'da qaytadi,
+  `PATCH /api/persons/{id}` qabul qiladi; kelmasa o'zgarmaydi, `""` tozalaydi, ≤120 belgi).
 
 ## Asosiy tamoyil: to'liq holat (full-state sync)
 
@@ -64,6 +75,19 @@ Token muddatsiz; noto'g'ri/bekor qilingan token → `401`.
 | `POST /api/tree/leave` | yolg'iz bo'lsa daraxt o'chadi | ✓ | ✓ |
 
 Huquqlar serverda tekshiriladi — viewer yozishga urinsa `403 {"message":"Sizda tahrirlash huquqi yo'q"}`.
+
+### v2.1 qoidasi: huquq kartaga bog'liq
+
+| A'zo holati | Rol | Nima qila oladi |
+|---|---|---|
+| Havola orqali kirdi, karta belgilanmagan (`person_id=null`) | `viewer` | Faqat ko'radi, daraxtda "Siz" yo'q |
+| Ega kartaga bog'ladi (`person_id` bor) | `editor` (avtomatik) | O'zi va boshqalarni tahrirlaydi, odam qo'shadi, rasm yuklaydi |
+| Ega kartani olib tashladi (`clear_person`) | `viewer` (avtomatik) | Yana faqat ko'radi |
+| Ega "tahrirlay oladi"ni o'chirdi (`role:"viewer"` kartasi bor holda) | `viewer` | Kartasi bor, lekin faqat ko'radi — egasining qarori, server o'zi o'zgartirmaydi |
+
+Kartasi yo'q a'zoni `editor` qilib bo'lmaydi — ilovada bu switch kartasiz a'zo uchun o'chirilgan
+bo'lsin. Editor qilgan har bir o'zgarish umumiy daraxtga yoziladi va barcha a'zolarning
+`GET /api/state` javobida qaytadi (ekran qayta ochilganda, ko'pi bilan ~15 soniyada bir marta yangilang).
 
 ## Profil — GET/PUT /api/me
 
@@ -119,8 +143,10 @@ POST /api/join-requests            {"tree_id": 12, "person_id": "p5"}
 
 DELETE /api/join-requests/{id}     so'rovchi o'zi bekor qiladi → GET /api/me javobi
 
-POST /api/join-requests/{id}/approve   faqat owner   {"person_id":"p5", "role":"viewer"}
+POST /api/join-requests/{id}/approve   faqat owner   {"person_id":"p5", "role":"editor"}
   → 200 to'liq state; karta band bo'lsa 409; so'rovchi boshqa daraxtga kirgan bo'lsa 409 (so'rov cancelled)
+  v2.1: role kelmasa — person_id bor bo'lsa EDITOR, yo'q bo'lsa VIEWER
+  {"person_id": null, "role": "viewer"} — kartasiz qabul ham mumkin
 POST /api/join-requests/{id}/reject    faqat owner → 200 to'liq state
 ```
 
@@ -138,6 +164,8 @@ ochiladi; rad etilgan bo'lsa `GET /api/me` da `pending_request=null` bo'ladi.
   "dy": 2020,               // vafot yili (alive=false bo'lsa)
   "alive": false,
   "bio": "Matematika o'qituvchisi edi...",   // null bo'lishi mumkin
+  "birth_place": "Buxoro, G'ijduvon",        // v2.1, null bo'lishi mumkin
+  "occupation": "O'qituvchi",                // v2.1, null bo'lishi mumkin
   "photos": [ {"id": 4, "url": "https://.../storage/persons/12/abc.jpg"} ],
   "fatherId": "p2",         // null bo'lishi mumkin
   "motherId": null,
@@ -199,7 +227,7 @@ Hammasi `Authorization: Bearer <token>` bilan (auth bo'limidagilardan tashqari).
 | POST | `/api/tree/rotate-code` | Yangi taklif kodi (faqat ega) |
 | POST | `/api/persons` | Qarindosh qo'shish (owner/editor) |
 | POST | `/api/persons/{id}/link` | Mavjud odamni ota/ona/juft qilib bog'lash |
-| PATCH | `/api/persons/{id}` | Tahrirlash (bio shu yerda) |
+| PATCH | `/api/persons/{id}` | Tahrirlash (bio, birth_place, occupation shu yerda) |
 | DELETE | `/api/persons/{id}` | O'chirish (himoyalar bilan) |
 | POST | `/api/persons/{id}/claim` | **BEKOR — har doim 403** |
 | POST | `/api/persons/{id}/photos` | Rasm yuklash (multipart `photo`) |
@@ -211,13 +239,22 @@ Hammasi `Authorization: Bearer <token>` bilan (auth bo'limidagilardan tashqari).
 Kelmagan maydon o'zgarmaydi:
 
 ```json
-{"role": "editor"}          // yoki "viewer"; "owner" berish → 422
-{"person_id": "p5"}         // shu a'zo daraxtda kim; band bo'lsa → 409 "Bu karta boshqa a'zoga biriktirilgan"
-{"clear_person": true}      // bog'lashni olib tashlash
+{"person_id": "p5", "role": "editor"}     // kartasi yo'q a'zo birinchi marta belgilanyapti
+{"person_id": "p6"}                       // kartasi bor a'zo boshqa kartaga: rol o'zgarmaydi
+{"clear_person": true, "role": "viewer"}  // karta olib tashlandi
+{"role": "viewer"}                        // kartasi bor a'zodan tahrir huquqini olish
 ```
 
+v2.1 qoidalari (`role` kelmasa ham server o'zi qo'llaydi):
+
+- Kartasi yo'q a'zoga `person_id` berilsa va `role` kelmasa → rol **editor** bo'ladi.
+- `clear_person: true` bo'lsa va `role` kelmasa → rol **viewer** bo'ladi.
+- Kartasi bor a'zoni boshqa kartaga ko'chirishda rol o'zgarmaydi.
+- Kartasiz a'zoga `{"role":"editor"}` → `422 {"message":"Avval daraxtda kimligini belgilang"}`.
+- Egasining o'z yozuvida rol hech qachon o'zgarmaydi (`owner`); `"owner"` berish → 422.
+
 Javob: to'liq state. Ega o'z kartasini ham shu endpoint bilan o'zgartiradi
-(`id` — o'z member id'si). Boshqa daraxt kartasi → 404.
+(`id` — o'z member id'si). Boshqa daraxt kartasi → 404; band karta → 409.
 
 ### Qarindosh qo'shish — POST /api/persons
 
@@ -235,6 +272,18 @@ Javob: to'liq state. Ega o'z kartasini ham shu endpoint bilan o'zgartiradi
 Qoidalar (422): ota/ona allaqachon kiritilgan bo'lsa qo'shib bo'lmaydi;
 `sibling` uchun base'ning ota yoki onasi bo'lishi shart.
 
+### Tahrirlash — PATCH /api/persons/{id} (owner/editor)
+
+```json
+{"name":"Baxtiyor", "g":"m", "by":1965, "dy":2020, "alive":false, "bio":"...",
+ "birth_place":"Buxoro, G'ijduvon", "occupation":"O'qituvchi"}
+```
+
+- `bio`, `birth_place`, `occupation` — umumiy maydonlar (v2.1): hamma a'zo ko'radi.
+- Maydon kelmasa o'zgarmaydi; `""` kelsa tozalanadi (`null` saqlanadi); bo'shliqlar kesiladi.
+- `birth_place`/`occupation` ≤120 belgi, aks holda `422 {"message":"...", "field":"birth_place"}`.
+- Viewer uchun 403.
+
 ### Rasmlar — POST /api/persons/{id}/photos
 
 - `multipart/form-data`, maydon: **photo**
@@ -250,9 +299,12 @@ Qoidalar (422): ota/ona allaqachon kiritilgan bo'lsa qo'shib bo'lmaydi;
 | Yangi qo'shilish so'rovi (+ inline [Qabul qilish]/[Rad etish] tugmalari) | owner |
 | So'rov qabul qilindi / rad etildi | so'rovchi |
 | Havola orqali qo'shildi — "uni daraxtda belgilang" | owner |
-| Kartasi belgilandi / rol o'zgardi | a'zo |
+| Kartaga bog'landi — "«X» sifatida belgilandingiz, endi to'ldirishingiz mumkin" (v2.1) | a'zo |
+| Karta olib tashlandi — "hozircha faqat ko'ra olasiz" (v2.1) | a'zo |
+| Rol o'zgardi (tahrirlay olasiz / faqat ko'ra olasiz) | a'zo |
 
-Botdagi tugmalar API `approve`/`reject` bilan bir xil ishlaydi (karta — so'rovdagi mos karta).
+Botdagi tugmalar API `approve`/`reject` bilan bir xil ishlaydi (karta — so'rovdagi mos karta;
+v2.1: karta bilan qabul qilingan a'zo **editor** bo'ladi).
 
 ## Faqat klientda: daraxt ko'rinishi (backend'ga tegmaydi)
 
@@ -281,7 +333,7 @@ Mini app'da shunday qilingan — mobil ilova ham shu qoidani qo'llasin.
 | 404 | Topilmadi (karta, kod, so'rov, rasm) |
 | 409 | Holat ziddiyati: allaqachon daraxtda, kutilayotgan so'rov bor, karta band, profil yo'q |
 | 410 | Auth token allaqachon olingan — qayta ulang |
-| 422 | Validatsiya: `{"message":"...", "field":"..."}` (PUT /api/me) yoki `{"message":"..."}` |
+| 422 | Validatsiya: `{"message":"...", "field":"..."}` (PUT /api/me, PATCH persons'dagi birth_place/occupation) yoki `{"message":"..."}`; kartasiz a'zoga editor berish ham 422 |
 | 429 | Juda ko'p so'rov (auth endpointlarida throttle bor) |
 
 Barcha xatolar: `{"message": "..."}` — matnlar o'zbekcha, UI'da bevosita ko'rsatish mumkin.
@@ -289,6 +341,10 @@ Barcha xatolar: `{"message": "..."}` — matnlar o'zbekcha, UI'da bevosita ko'rs
 ## Migratsiya / eski klientlar
 
 - Mavjud daraxtlar: yaratgan odam → `owner`, qolgan a'zolar → `editor` (xatti-harakat o'zgarmagan).
+- v2.1: `persons` ga `occupation` ustuni qo'shildi (eski qiymatlar `null`); kartasi yo'q
+  `editor` a'zolar `viewer` qilindi (yangi qoidaga mos); kartasi bor `viewer`larga tegilmagan.
+- Eski server bilan ishlayotgan klient `birth_place`/`occupation` yuborsa, server e'tiborsiz
+  qoldiradi — ikkala tomon ham mos.
 - Oldin claim qilingan `my_person_id` lar saqlangan.
 - `role` kelmasa (juda eski javob keshlari): `is_owner=true` → owner, aks holda editor deb oling.
 - Shajarada bo'lgan eski foydalanuvchilarga profil majburiy emas; shajarasiz foydalanuvchi

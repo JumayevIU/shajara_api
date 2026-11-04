@@ -52,6 +52,8 @@ class TreeState
                 'dy' => $p->death_year,
                 'alive' => $p->alive,
                 'bio' => $p->bio,
+                'birth_place' => $p->birth_place,
+                'occupation' => $p->occupation,
                 'photos' => ($photos[$p->id] ?? collect())
                     ->map(fn ($ph) => ['id' => $ph->id, 'url' => url('/storage/'.$ph->path)])
                     ->values(),

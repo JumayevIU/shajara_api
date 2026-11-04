@@ -68,7 +68,8 @@ class TelegramWebhookController extends Controller
 
             if ($jr && $owner && (int) $owner->tg_id === (int) $fromId) {
                 if ($m[1] === 'ok') {
-                    [$ok, $err] = \App\Services\JoinRequests::approve($jr, $jr->person_id, 'viewer', $owner);
+                    // v2.1: mos karta bilan qabul — editor, kartasiz — viewer (servis hal qiladi)
+                    [$ok, $err] = \App\Services\JoinRequests::approve($jr, $jr->person_id, null, $owner);
                     $answer = $ok ? 'Qabul qilindi ✅' : $err;
                 } else {
                     [$ok, $err] = \App\Services\JoinRequests::reject($jr, $owner);
