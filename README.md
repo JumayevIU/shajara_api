@@ -8,6 +8,12 @@
 - **Holat** — har bir yozuvdan keyin server to'liq daraxt holatini qaytaradi ([TreeState](app/Services/TreeState.php)); frontend shunchaki qabul qilib chizadi. Daraxtlar kichik bo'lgani uchun bu eng sodda va xatosiz sinxronlashuv.
 - **Model** — `trees` (taklif kodi bilan) → `persons` (ota/ona FK) + `spouse_links` (er-xotin) + `tree_members` (foydalanuvchi ↔ daraxt, "Bu — men" kartasi). MVPda har foydalanuvchi bitta daraxtda.
 
+## Sahifalar
+
+- `/` — qidiruv uchun bosh sahifa; `/kr/...` — hamma sahifaning kirillcha nusxasi (avtomatik, `app/Support/Cyrillic.php`).
+- `/app` — mini app (`public/app.html`), qidiruvga chiqmaydi. Telegram `/` ni ochsa, sahifadagi skript `#tgWebApp...` bilan birga shu yerga o'tkazadi.
+- Yangi maqola: `config/content.php` ga yozuv + `resources/views/content/<manzil>.blade.php`.
+
 ## Endpointlar
 
 | Metod | Yo'l | Vazifa |

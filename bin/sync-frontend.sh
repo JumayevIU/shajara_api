@@ -3,7 +3,7 @@
 # Farq bitta: Laravel bilan bir xil domenda ishlagani uchun onlayn rejim
 # API_BASE talab qilmaydi (nisbiy /api yo'llari ishlatiladi).
 set -e
-SRC="${1:-$HOME/Documents/projects/shajara/index.html}"
+SRC="${1:-$(dirname "$0")/../../shajara/index.html}"
 DST="$(dirname "$0")/../public/app.html"
 
 sed 's/online.candidate = !!API_BASE && !!(tg || DEV_USER);/online.candidate = !!(tg || DEV_USER);/' "$SRC" > "$DST"
